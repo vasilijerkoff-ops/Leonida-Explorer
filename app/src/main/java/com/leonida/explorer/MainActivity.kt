@@ -102,14 +102,15 @@ class MainActivity : ComponentActivity() {
                                     val scale = fit * zoom
                                     val mapX = (tap.x - left - pan.x) / scale
                                     val mapY = (tap.y - top - pan.y) / scale
-                                    if (mapX in 0f..1024f && mapY in 0f..1024f) {
+                                    val coordScale = bitmap.width / 1024f
+                                    if (mapX in 0f..bitmap.width.toFloat() && mapY in 0f..bitmap.height.toFloat()) {
                                         val nearest = visibleMarkers.mapNotNull { item ->
                                             val x = item.optDouble("x", -1.0).toFloat()
                                             val y = item.optDouble("y", -1.0).toFloat()
                                             if (x !in 0f..1024f || y !in 0f..1024f) null
                                             else {
-                                                val sx = left + pan.x + x * scale
-                                                val sy = top + pan.y + y * scale
+                                                val sx = left + pan.x + x * coordScale * scale
+                                                val sy = top + pan.y + y * coordScale * scale
                                                 val distance = kotlin.math.hypot(tap.x - sx, tap.y - sy)
                                                 if (distance <= 34f) item to distance else null
                                             }
@@ -131,7 +132,7 @@ class MainActivity : ComponentActivity() {
                                 translate(left + pan.x, top + pan.y)
                                 scale(fit * zoom, fit * zoom)
                                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true }
-                                drawBitmap(bitmap, null, Rect(0, 0, 1024, 1024), paint)
+                                drawBitmap(bitmap, null, Rect(0, 0, bitmap.width, bitmap.height), paint)
                                 visibleMarkers.forEach { item ->
                                     val x = item.optDouble("x", -1.0).toFloat()
                                     val y = item.optDouble("y", -1.0).toFloat()
@@ -157,7 +158,8 @@ class MainActivity : ComponentActivity() {
                                             typeface = android.graphics.Typeface.DEFAULT
                                         }
                                         save()
-                                        translate(x, y)
+                                        val coordScale = bitmap.width / 1024f
+                                        translate(x * coordScale, y * coordScale)
                                         scale(1f / (fit * zoom), 1f / (fit * zoom))
                                         drawCircle(0f, 0f, 13f, fill)
                                         drawCircle(0f, 0f, 13f, border)
@@ -198,7 +200,7 @@ class MainActivity : ComponentActivity() {
                                     message = "Downloading map tiles…"
                                     thread {
                                         try {
-                                            val assembled = downloadAndAssembleBaseMap { done -> runOnUiThread { message = "Downloading tiles $done / 16" } }
+                                            val assembled = downloadAndAssembleBaseMap { done -> runOnUiThread { message = "Downloading detailed map tiles: $done / 64" } }
                                             download("$BASE/data/locations.json", File(filesDir, "locations.json"))
                                             download("$BASE/data/categories.json", File(filesDir, "categories.json"))
                                             runOnUiThread { mapBitmap = assembled; locations = loadLocations(); categories = loadCategories(); message = "Offline map ready"; downloading = false }
@@ -269,17 +271,23 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun downloadAndAssembleBaseMap(onProgress: (Int) -> Unit): Bitmap {
-        val dir = File(filesDir, "tiles_z0").apply { mkdirs() }
-        val bitmap = Bitmap.createBitmap(1024, 1024, Bitmap.Config.ARGB_8888)
+        val zoomLevel = 1
+        val tilesPerSide = 4 * (1 shl zoomLevel)
+        val totalTiles = tilesPerSide * tilesPerSide
+        val dir = File(filesDir, "tiles_z$zoomLevel").apply { mkdirs() }
+        val mapPixels = tilesPerSide * 256
+        val bitmap = Bitmap.createBitmap(mapPixels, mapPixels, Bitmap.Config.ARGB_8888)
         val canvas = AndroidCanvas(bitmap)
         val dst = Rect()
         var downloaded = 0
         var decoded = 0
-        for (y in 0..3) for (x in 0..3) {
+        for (y in 0 until tilesPerSide) for (x in 0 until tilesPerSide) {
             val file = File(dir, "${x}_${y}.webp")
             downloaded++
             try {
-                download("$BASE/tiles/night/0/0,$y,$x.webp", file)
+                if (!file.exists() || file.length() == 0L) {
+                    download("$BASE/tiles/night/$zoomLevel/$zoomLevel,$y,$x.webp", file)
+                }
                 val tile = BitmapFactory.decodeFile(file.absolutePath)
                 if (tile != null) {
                     dst.set(x * 256, y * 256, (x + 1) * 256, (y + 1) * 256)

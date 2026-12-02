@@ -64,6 +64,8 @@ class MainActivity : ComponentActivity() {
             var zoom by remember { mutableFloatStateOf(1f) }
             var pan by remember { mutableStateOf(Offset.Zero) }
             var selectedLocation by remember { mutableStateOf<JSONObject?>(null) }
+            val latestZoom by rememberUpdatedState(zoom)
+            val latestPan by rememberUpdatedState(pan)
 
             val categoryByKey = categories.associateBy { it.optString("key") }
             val groupLocations = locations.filter { item ->
@@ -85,12 +87,12 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize()
                             .pointerInput(mapBitmap, filtered) {
                                 detectTransformGestures(panZoomLock = false) { centroid, panChange, zoomChange, _ ->
-                                    val oldZoom = zoom
-                                    val nextZoom = (oldZoom * zoomChange).coerceIn(1f, 8f)
+                                    val oldZoom = latestZoom
+                                    val oldPan = latestPan
+                                    val nextZoom = (oldZoom * zoomChange).coerceIn(1f, 12f)
                                     val ratio = nextZoom / oldZoom
-                                    val center = Offset(size.width / 2f, size.height / 2f)
-                                    val focus = centroid - center
-                                    pan = pan + panChange + (focus - pan) * (1f - ratio)
+                                    val focus = centroid - Offset(size.width / 2f, size.height / 2f)
+                                    pan = focus - (focus - oldPan) * ratio + panChange
                                     zoom = nextZoom
                                 }
                             }
@@ -144,7 +146,7 @@ class MainActivity : ComponentActivity() {
                                         val colorString = category?.optString("colour", "#FF55B8") ?: "#FF55B8"
                                         val markerColor = runCatching { android.graphics.Color.parseColor(colorString) }.getOrDefault(android.graphics.Color.MAGENTA)
                                         val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                            color = if (id in found) android.graphics.Color.rgb(67, 221, 229) else markerColor
+                                            color = if (id in found) android.graphics.Color.argb(75, 145, 153, 170) else markerColor
                                             style = Paint.Style.FILL
                                         }
                                         val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -153,7 +155,7 @@ class MainActivity : ComponentActivity() {
                                             strokeWidth = 2.2f
                                         }
                                         val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                            color = android.graphics.Color.WHITE
+                                            color = if (id in found) android.graphics.Color.argb(100, 255, 255, 255) else android.graphics.Color.WHITE
                                             textAlign = Paint.Align.CENTER
                                             textSize = 21f
                                             typeface = android.graphics.Typeface.DEFAULT
@@ -183,6 +185,24 @@ class MainActivity : ComponentActivity() {
                         }
                         Surface(shape = CircleShape, color = panel) {
                             TextButton(onClick = { zoom = 1f; pan = Offset.Zero }) { Text("RESET", color = cyan) }
+                        }
+                    }
+
+                    val progressItems = if (selectedKind == "all") groupLocations.filter { categoryByKey[it.optString("kind")]?.optBoolean("pinnable", false) == true } else groupLocations.filter { it.optString("kind") == selectedKind }
+                    val progressFound = progressItems.count { it.optString("id") in found }
+                    val progressTotal = progressItems.size
+                    if (showSheet && progressTotal > 0) {
+                        Surface(Modifier.align(Alignment.TopEnd).padding(top = 72.dp, end = 16.dp), color = panel, shape = MaterialTheme.shapes.large) {
+                            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(progress = { progressFound.toFloat() / progressTotal }, modifier = Modifier.size(42.dp), color = pink, trackColor = Color(0xFF414763), strokeWidth = 5.dp)
+                                    Text("${if (progressTotal == 0) 0 else (progressFound * 100 / progressTotal)}%", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                                }
+                                Column {
+                                    Text(if (selectedKind == "all") selectedGroup else categoryByKey[selectedKind]?.optString("name") ?: "Category", color = cyan, style = MaterialTheme.typography.labelMedium)
+                                    Text("$progressFound / $progressTotal found", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
                         }
                     }
 

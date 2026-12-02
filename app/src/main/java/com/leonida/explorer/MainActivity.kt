@@ -89,7 +89,7 @@ class MainActivity : ComponentActivity() {
                                 detectTransformGestures(panZoomLock = false) { centroid, panChange, zoomChange, _ ->
                                     val oldZoom = latestZoom
                                     val oldPan = latestPan
-                                    val nextZoom = (oldZoom * zoomChange).coerceIn(1f, 12f)
+                                    val nextZoom = (oldZoom * zoomChange).coerceIn(1f, 18f)
                                     val ratio = nextZoom / oldZoom
                                     val focus = centroid - Offset(size.width / 2f, size.height / 2f)
                                     pan = focus - (focus - oldPan) * ratio + panChange
@@ -207,7 +207,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     Column(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        FloatingActionButton(onClick = { zoom = (zoom * 1.5f).coerceAtMost(8f) }, containerColor = panel, contentColor = Color.White) { Text("+") }
+                        FloatingActionButton(onClick = { zoom = (zoom * 1.5f).coerceAtMost(18f) }, containerColor = panel, contentColor = Color.White) { Text("+") }
                         FloatingActionButton(onClick = { zoom = (zoom / 1.5f).coerceAtLeast(1f) }, containerColor = panel, contentColor = Color.White) { Text("−") }
                         FloatingActionButton(onClick = { showSheet = true }, containerColor = pink, contentColor = navy) { Text("☷") }
                     }
@@ -221,7 +221,7 @@ class MainActivity : ComponentActivity() {
                                     message = "Downloading map tiles…"
                                     thread {
                                         try {
-                                            val assembled = downloadAndAssembleBaseMap { done -> runOnUiThread { message = "Downloading detailed map tiles: $done / 64" } }
+                                            val assembled = downloadAndAssembleBaseMap { done -> runOnUiThread { message = "Downloading high-detail map tiles: $done / 121" } }
                                             download("$BASE/data/locations.json", File(filesDir, "locations.json"))
                                             download("$BASE/data/categories.json", File(filesDir, "categories.json"))
                                             runOnUiThread { mapBitmap = assembled; locations = loadLocations(); categories = loadCategories(); message = "Offline map ready"; downloading = false }
@@ -292,9 +292,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun downloadAndAssembleBaseMap(onProgress: (Int) -> Unit): Bitmap {
-        val zoomLevel = 1
-        val tilesPerSide = 4 * (1 shl zoomLevel)
-        val totalTiles = tilesPerSide * tilesPerSide
+        val zoomLevel = 2
+        val firstTile = 2
+        val lastTile = 12
+        val tilesPerSide = 16
+        val totalTiles = (lastTile - firstTile + 1) * (lastTile - firstTile + 1)
         val dir = File(filesDir, "tiles_z$zoomLevel").apply { mkdirs() }
         val mapPixels = tilesPerSide * 256
         val bitmap = Bitmap.createBitmap(mapPixels, mapPixels, Bitmap.Config.ARGB_8888)
@@ -302,7 +304,7 @@ class MainActivity : ComponentActivity() {
         val dst = Rect()
         var downloaded = 0
         var decoded = 0
-        for (y in 0 until tilesPerSide) for (x in 0 until tilesPerSide) {
+        for (y in firstTile..lastTile) for (x in firstTile..lastTile) {
             val file = File(dir, "${x}_${y}.webp")
             downloaded++
             try {
@@ -320,7 +322,7 @@ class MainActivity : ComponentActivity() {
             onProgress(downloaded)
         }
         if (decoded == 0) { bitmap.recycle(); throw IllegalStateException("No valid map tiles returned") }
-        File(filesDir, "leonida_base.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File(filesDir, "leonida_base_z2.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         return bitmap
     }
 
@@ -336,7 +338,7 @@ class MainActivity : ComponentActivity() {
         return target
     }
 
-    private fun loadMap() = runCatching { File(filesDir, "leonida_base.png").takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.absolutePath) } }.getOrNull()
+    private fun loadMap() = runCatching { File(filesDir, "leonida_base_z2.png").takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.absolutePath) } }.getOrNull()
     private fun loadLocations(): List<JSONObject> = runCatching {
         val array = JSONArray(File(filesDir, "locations.json").readText())
         (0 until array.length()).map { array.getJSONObject(it) }

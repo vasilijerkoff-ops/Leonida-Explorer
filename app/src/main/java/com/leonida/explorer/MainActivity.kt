@@ -39,6 +39,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 private const val BASE = "https://fbritoferreira.github.io/gta6"
+private const val GTADB_TILES = "https://raw.githubusercontent.com/rolux/gtadb.org/main/maps/tiles/6/day"
 
 @OptIn(ExperimentalMaterial3Api::class)
 class MainActivity : ComponentActivity() {
@@ -221,7 +222,7 @@ class MainActivity : ComponentActivity() {
                                     message = "Downloading map tiles…"
                                     thread {
                                         try {
-                                            val assembled = downloadAndAssembleBaseMap { done -> runOnUiThread { message = "Downloading high-detail map tiles: $done / 121" } }
+                                            val assembled = downloadAndAssembleBaseMap { done -> runOnUiThread { message = "Downloading detailed Leonida tiles: $done / 99" } }
                                             download("$BASE/data/locations.json", File(filesDir, "locations.json"))
                                             download("$BASE/data/categories.json", File(filesDir, "categories.json"))
                                             runOnUiThread { mapBitmap = assembled; locations = loadLocations(); categories = loadCategories(); message = "Offline map ready"; downloading = false }
@@ -292,24 +293,28 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun downloadAndAssembleBaseMap(onProgress: (Int) -> Unit): Bitmap {
+        // GTADB Z2 coverage: X 2..10, Y 2..12. Keep tiles in their
+        // global 256px tile positions so the existing 0..1024 marker
+        // coordinates (scaled by 4 at Z2) remain in the same map space.
         val zoomLevel = 2
-        val firstTile = 2
-        val lastTile = 12
-        val tilesPerSide = 16
-        val totalTiles = (lastTile - firstTile + 1) * (lastTile - firstTile + 1)
-        val dir = File(filesDir, "tiles_z$zoomLevel").apply { mkdirs() }
-        val mapPixels = tilesPerSide * 256
+        val firstX = 2
+        val lastX = 10
+        val firstY = 2
+        val lastY = 12
+        val totalTiles = (lastX - firstX + 1) * (lastY - firstY + 1)
+        val dir = File(filesDir, "gtadb_tiles_z$zoomLevel").apply { mkdirs() }
+        val mapPixels = 4096
         val bitmap = Bitmap.createBitmap(mapPixels, mapPixels, Bitmap.Config.ARGB_8888)
         val canvas = AndroidCanvas(bitmap)
         val dst = Rect()
-        var downloaded = 0
+        var completed = 0
         var decoded = 0
-        for (y in firstTile..lastTile) for (x in firstTile..lastTile) {
-            val file = File(dir, "${x}_${y}.webp")
-            downloaded++
+        for (y in firstY..lastY) for (x in firstX..lastX) {
+            val file = File(dir, "${x}_${y}.jpg")
+            completed++
             try {
                 if (!file.exists() || file.length() == 0L) {
-                    download("$BASE/tiles/night/$zoomLevel/$zoomLevel,$y,$x.webp", file)
+                    download("$GTADB_TILES/$zoomLevel/$zoomLevel,$y,$x.jpg", file)
                 }
                 val tile = BitmapFactory.decodeFile(file.absolutePath)
                 if (tile != null) {
@@ -318,11 +323,18 @@ class MainActivity : ComponentActivity() {
                     decoded++
                     tile.recycle()
                 }
-            } catch (e: Exception) { if (e.message?.contains("HTTP 404") != true) throw e }
-            onProgress(downloaded)
+            } catch (e: Exception) {
+                if (e.message?.contains("HTTP 404") != true) throw e
+            }
+            onProgress(completed)
         }
-        if (decoded == 0) { bitmap.recycle(); throw IllegalStateException("No valid map tiles returned") }
-        File(filesDir, "leonida_base_z2.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        if (decoded < totalTiles / 2) {
+            bitmap.recycle()
+            throw IllegalStateException("Only $decoded of $totalTiles GTADB tiles loaded")
+        }
+        File(filesDir, "leonida_base_z2.png").outputStream().use {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
         return bitmap
     }
 

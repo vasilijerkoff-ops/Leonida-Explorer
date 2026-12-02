@@ -81,12 +81,14 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = darkColorScheme(primary = pink, secondary = cyan, background = navy, surface = Color(0xFF191F3B))) {
                 Box(Modifier.fillMaxSize().background(navy)) {
                     Canvas(
-                        modifier = Modifier.fillMaxSize().pointerInput(mapBitmap, filtered, zoom, pan) {
-                            detectTransformGestures { centroid, panChange, zoomChange, _ ->
-                                val nextZoom = (zoom * zoomChange).coerceIn(1f, 8f)
-                                val ratio = nextZoom / zoom
-                                pan = (pan + centroid - Offset(size.width / 2f, size.height / 2f)) * ratio -
-                                    (centroid - Offset(size.width / 2f, size.height / 2f)) + panChange
+                        modifier = Modifier.fillMaxSize().pointerInput(mapBitmap, filtered) {
+                            detectTransformGestures(panZoomLock = false) { centroid, panChange, zoomChange, _ ->
+                                val oldZoom = zoom
+                                val nextZoom = (oldZoom * zoomChange).coerceIn(1f, 8f)
+                                val ratio = nextZoom / oldZoom
+                                val center = Offset(size.width / 2f, size.height / 2f)
+                                val focus = centroid - center
+                                pan = pan + panChange + (focus - pan) * (1f - ratio)
                                 zoom = nextZoom
                             }
                         }

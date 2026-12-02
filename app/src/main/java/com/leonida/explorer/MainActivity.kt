@@ -81,17 +81,43 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = darkColorScheme(primary = pink, secondary = cyan, background = navy, surface = Color(0xFF191F3B))) {
                 Box(Modifier.fillMaxSize().background(navy)) {
                     Canvas(
-                        modifier = Modifier.fillMaxSize().pointerInput(mapBitmap, filtered) {
-                            detectTransformGestures(panZoomLock = false) { centroid, panChange, zoomChange, _ ->
-                                val oldZoom = zoom
-                                val nextZoom = (oldZoom * zoomChange).coerceIn(1f, 8f)
-                                val ratio = nextZoom / oldZoom
-                                val center = Offset(size.width / 2f, size.height / 2f)
-                                val focus = centroid - center
-                                pan = pan + panChange + (focus - pan) * (1f - ratio)
-                                zoom = nextZoom
+                        modifier = Modifier.fillMaxSize()
+                            .pointerInput(mapBitmap, filtered) {
+                                detectTransformGestures(panZoomLock = false) { centroid, panChange, zoomChange, _ ->
+                                    val oldZoom = zoom
+                                    val nextZoom = (oldZoom * zoomChange).coerceIn(1f, 8f)
+                                    val ratio = nextZoom / oldZoom
+                                    val center = Offset(size.width / 2f, size.height / 2f)
+                                    val focus = centroid - center
+                                    pan = pan + panChange + (focus - pan) * (1f - ratio)
+                                    zoom = nextZoom
+                                }
                             }
-                        }
+                            .pointerInput(mapBitmap, filtered, zoom, pan) {
+                                androidx.compose.foundation.gestures.detectTapGestures { tap ->
+                                    val bitmap = mapBitmap ?: return@detectTapGestures
+                                    val fit = min(size.width / bitmap.width.toFloat(), size.height / bitmap.height.toFloat())
+                                    val left = (size.width - bitmap.width * fit) / 2f
+                                    val top = (size.height - bitmap.height * fit) / 2f
+                                    val scale = fit * zoom
+                                    val mapX = (tap.x - left - pan.x) / scale
+                                    val mapY = (tap.y - top - pan.y) / scale
+                                    if (mapX in 0f..1024f && mapY in 0f..1024f) {
+                                        val nearest = visibleMarkers.mapNotNull { item ->
+                                            val x = item.optDouble("x", -1.0).toFloat()
+                                            val y = item.optDouble("y", -1.0).toFloat()
+                                            if (x !in 0f..1024f || y !in 0f..1024f) null
+                                            else {
+                                                val sx = left + pan.x + x * scale
+                                                val sy = top + pan.y + y * scale
+                                                val distance = kotlin.math.hypot(tap.x - sx, tap.y - sy)
+                                                if (distance <= 34f) item to distance else null
+                                            }
+                                        }.minByOrNull { it.second }?.first
+                                        selectedLocation = nearest
+                                    }
+                                }
+                            }
                     ) {
                         val bitmap = mapBitmap
                         if (bitmap != null) {
@@ -106,17 +132,38 @@ class MainActivity : ComponentActivity() {
                                 scale(fit * zoom, fit * zoom)
                                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true }
                                 drawBitmap(bitmap, null, Rect(0, 0, 1024, 1024), paint)
-                                val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.rgb(255, 85, 184); style = Paint.Style.FILL }
-                                val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 2.5f }
-                                val selectedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.rgb(67, 221, 229); style = Paint.Style.FILL }
                                 visibleMarkers.forEach { item ->
                                     val x = item.optDouble("x", -1.0).toFloat()
                                     val y = item.optDouble("y", -1.0).toFloat()
                                     if (x in 0f..1024f && y in 0f..1024f) {
                                         val id = item.optString("id")
-                                        val p = if (id in found) selectedPaint else markerPaint
-                                        drawCircle(x, y, 5.5f, p)
-                                        drawCircle(x, y, 5.5f, outline)
+                                        val kind = item.optString("kind")
+                                        val category = categoryByKey[kind]
+                                        val colorString = category?.optString("colour", "#FF55B8") ?: "#FF55B8"
+                                        val markerColor = runCatching { android.graphics.Color.parseColor(colorString) }.getOrDefault(android.graphics.Color.MAGENTA)
+                                        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                            color = if (id in found) android.graphics.Color.rgb(67, 221, 229) else markerColor
+                                            style = Paint.Style.FILL
+                                        }
+                                        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                            color = android.graphics.Color.WHITE
+                                            style = Paint.Style.STROKE
+                                            strokeWidth = 2.2f
+                                        }
+                                        val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                            color = android.graphics.Color.WHITE
+                                            textAlign = Paint.Align.CENTER
+                                            textSize = 21f
+                                            typeface = android.graphics.Typeface.DEFAULT
+                                        }
+                                        save()
+                                        translate(x, y)
+                                        scale(1f / (fit * zoom), 1f / (fit * zoom))
+                                        drawCircle(0f, 0f, 13f, fill)
+                                        drawCircle(0f, 0f, 13f, border)
+                                        val icon = category?.optString("icon")?.takeIf { it.isNotBlank() } ?: "📍"
+                                        drawText(icon, 0f, 7f, iconPaint)
+                                        restore()
                                     }
                                 }
                                 restore()

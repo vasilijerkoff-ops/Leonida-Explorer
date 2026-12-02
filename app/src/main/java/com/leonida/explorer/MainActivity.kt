@@ -1,6 +1,8 @@
 package com.leonida.explorer
 
 import android.os.Bundle
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
@@ -35,12 +37,17 @@ class MainActivity : ComponentActivity() {
                             WebView(context).apply {
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
+                                settings.databaseEnabled = true
+                                settings.loadsImagesAutomatically = true
+                                settings.blockNetworkImage = false
+                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                webChromeClient = WebChromeClient()
                                 webViewClient = WebViewClient()
                                 loadUrl("file:///android_asset/map.html")
                             }
                         }
                     )
-                    Text("Map tiles © Open GTA 6 Map contributors • CC BY 4.0",
+                    Text("Map data: Open GTA 6 Map contributors • CC BY 4.0",
                         color = Color.LightGray,
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(12.dp))

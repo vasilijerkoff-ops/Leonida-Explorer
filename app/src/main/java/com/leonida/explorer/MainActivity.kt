@@ -124,14 +124,18 @@ class MainActivity : ComponentActivity() {
         for (y in 0..3) {
             for (x in 0..3) {
                 val file = File(tileDir, "${x}_${y}.webp")
-                download("$BASE/tiles/night/0/0,$y,$x.webp", file)
                 downloaded++
-                val tile = BitmapFactory.decodeFile(file.absolutePath)
-                if (tile != null) {
-                    destination.set(x * 256, y * 256, (x + 1) * 256, (y + 1) * 256)
-                    canvas.drawBitmap(tile, null, destination, null)
-                    decoded++
-                    tile.recycle()
+                try {
+                    download("$BASE/tiles/night/0/0,$y,$x.webp", file)
+                    val tile = BitmapFactory.decodeFile(file.absolutePath)
+                    if (tile != null) {
+                        destination.set(x * 256, y * 256, (x + 1) * 256, (y + 1) * 256)
+                        canvas.drawBitmap(tile, null, destination, null)
+                        decoded++
+                        tile.recycle()
+                    }
+                } catch (e: Exception) {
+                    if (e.message?.contains("HTTP 404") != true) throw e
                 }
                 onProgress(downloaded)
             }

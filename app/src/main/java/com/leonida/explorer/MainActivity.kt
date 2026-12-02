@@ -1,6 +1,7 @@
 package com.leonida.explorer
 
 import android.os.Bundle
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -25,34 +26,32 @@ class MainActivity : ComponentActivity() {
                 background = Color(0xFF10152B),
                 surface = Color(0xFF191F3B)
             )) {
-                Column(Modifier.fillMaxSize().background(Color(0xFF10152B))) {
-                    Text("LEONIDA EXPLORER", color = Color(0xFFFF55B8),
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.padding(16.dp))
-                    Text("Vice City • Leonida", color = Color(0xFF43DDE5),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                    AndroidView(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        factory = { context ->
-                            WebView(context).apply {
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                settings.databaseEnabled = true
-                                settings.loadsImagesAutomatically = true
-                                settings.blockNetworkImage = false
-                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                                webChromeClient = WebChromeClient()
-                                webViewClient = WebViewClient()
-                                loadUrl("file:///android_asset/map.html")
-                            }
+                AndroidView(
+                    modifier = Modifier.fillMaxSize().background(Color(0xFF10152B)),
+                    factory = { context ->
+                        WebView(context).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.databaseEnabled = true
+                            settings.loadsImagesAutomatically = true
+                            settings.blockNetworkImage = false
+                            settings.javaScriptCanOpenWindowsAutomatically = true
+                            settings.setSupportMultipleWindows(true)
+                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            webChromeClient = WebChromeClient()
+                            webViewClient = WebViewClient()
+                            loadUrl("https://fbritoferreira.github.io/gta6/")
                         }
-                    )
-                    Text("Map data: Open GTA 6 Map contributors • CC BY 4.0",
-                        color = Color.LightGray,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(12.dp))
-                }
+                    }
+                )
             }
         }
+    }
+
+    @Deprecated("Deprecated in Android")
+    override fun onBackPressed() {
+        super.onBackPressed()
     }
 }

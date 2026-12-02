@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -94,7 +95,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             .pointerInput(mapBitmap, filtered, zoom, pan) {
-                                androidx.compose.foundation.gestures.detectTapGestures { tap ->
+                                detectTapGestures { tap ->
                                     val bitmap = mapBitmap ?: return@detectTapGestures
                                     val fit = min(size.width / bitmap.width.toFloat(), size.height / bitmap.height.toFloat())
                                     val left = (size.width - bitmap.width * fit) / 2f

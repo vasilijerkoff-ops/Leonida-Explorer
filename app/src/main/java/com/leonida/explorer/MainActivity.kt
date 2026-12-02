@@ -1,6 +1,9 @@
 package com.leonida.explorer
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Rect
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -9,7 +12,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -52,7 +54,7 @@ class MainActivity : ComponentActivity() {
                             } else {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
                                     Text("YOUR LEONIDA MAP", color = pink, style = MaterialTheme.typography.titleLarge)
-                                    Text("Download the base map once to save it on this phone.", color = Color.White)
+                                    Text("Download all base-map tiles to save the map on this phone.", color = Color.White)
                                 }
                             }
                         }
@@ -61,14 +63,16 @@ class MainActivity : ComponentActivity() {
                     Button(onClick = {
                         if (!downloading) {
                             downloading = true
-                            message = "Downloading map and location data…"
+                            message = "Preparing offline map…"
                             thread {
                                 try {
-                                    val tile = download("$BASE/tiles/night/0/0,0,0.webp", File(filesDir, "leonida_base.webp"))
+                                    val assembled = downloadAndAssembleBaseMap { done ->
+                                        runOnUiThread { message = "Downloading base map tiles: $done / 16" }
+                                    }
                                     val data = download("$BASE/data/locations.json", File(filesDir, "locations.json"))
                                     val count = JSONArray(data.readText()).length()
                                     runOnUiThread {
-                                        mapBitmap = loadMap()
+                                        mapBitmap = assembled
                                         locations = loadLocations()
                                         message = "Offline base map saved • $count locations indexed"
                                         downloading = false
@@ -110,6 +114,37 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun downloadAndAssembleBaseMap(onProgress: (Int) -> Unit): Bitmap {
+        val tileDir = File(filesDir, "tiles_z0").apply { mkdirs() }
+        val assembled = Bitmap.createBitmap(1024, 1024, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(assembled)
+        val destination = Rect()
+        var downloaded = 0
+        var decoded = 0
+        for (y in 0..3) {
+            for (x in 0..3) {
+                val file = File(tileDir, "${x}_${y}.webp")
+                download("$BASE/tiles/night/0/0,$y,$x.webp", file)
+                downloaded++
+                val tile = BitmapFactory.decodeFile(file.absolutePath)
+                if (tile != null) {
+                    destination.set(x * 256, y * 256, (x + 1) * 256, (y + 1) * 256)
+                    canvas.drawBitmap(tile, null, destination, null)
+                    decoded++
+                    tile.recycle()
+                }
+                onProgress(downloaded)
+            }
+        }
+        if (decoded == 0) {
+            assembled.recycle()
+            throw IllegalStateException("No valid map tiles were returned")
+        }
+        val output = File(filesDir, "leonida_base.png")
+        output.outputStream().use { assembled.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return assembled
+    }
+
     private fun download(url: String, target: File): File {
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.connectTimeout = 20000
@@ -123,7 +158,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun loadMap() = runCatching {
-        val file = File(filesDir, "leonida_base.webp")
+        val file = File(filesDir, "leonida_base.png")
         if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
     }.getOrNull()
 

@@ -2,25 +2,30 @@ package com.leonida.explorer
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint
 import android.graphics.Rect
 import android.os.Bundle
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
@@ -28,6 +33,8 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
+import kotlin.math.max
+import kotlin.math.min
 
 private const val BASE = "https://fbritoferreira.github.io/gta6"
 
@@ -35,23 +42,27 @@ class MainActivity : ComponentActivity() {
     private val pink = Color(0xFFFF55B8)
     private val cyan = Color(0xFF43DDE5)
     private val navy = Color(0xFF10152B)
-    private val panel = Color(0xFF191F3B)
+    private val panel = Color(0xF2191F3B)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN)
         setContent {
-            var message by remember { mutableStateOf("Offline map not downloaded yet") }
-            var downloading by remember { mutableStateOf(false) }
             var mapBitmap by remember { mutableStateOf(loadMap()) }
             var locations by remember { mutableStateOf(loadLocations()) }
             var categories by remember { mutableStateOf(loadCategories()) }
             var found by remember { mutableStateOf(loadFound()) }
+            var message by remember { mutableStateOf(if (mapBitmap == null) "Download the offline map to begin" else "Offline map ready") }
+            var downloading by remember { mutableStateOf(false) }
+            var showSheet by remember { mutableStateOf(false) }
             var selectedGroup by remember { mutableStateOf("Collectibles") }
             var selectedKind by remember { mutableStateOf("all") }
             var search by remember { mutableStateOf("") }
+            var zoom by remember { mutableFloatStateOf(1f) }
+            var pan by remember { mutableStateOf(Offset.Zero) }
+            var selectedLocation by remember { mutableStateOf<JSONObject?>(null) }
 
             val categoryByKey = categories.associateBy { it.optString("key") }
-            val groupNames = listOf("Collectibles", "Activities", "Crime", "Places", "All")
             val groupLocations = locations.filter { item ->
                 val cat = categoryByKey[item.optString("kind")]
                 selectedGroup == "All" || cat?.optString("group") == selectedGroup
@@ -59,152 +70,178 @@ class MainActivity : ComponentActivity() {
             val categoryKeys = groupLocations.map { it.optString("kind") }.distinct().sortedBy { categoryByKey[it]?.optString("name") ?: it }
             val filtered = groupLocations.filter { item ->
                 (selectedKind == "all" || item.optString("kind") == selectedKind) &&
-                (search.isBlank() || item.optString("name").contains(search, true) ||
-                    item.optString("type").contains(search, true) ||
-                    item.optString("district").contains(search, true) ||
-                    item.optString("area").contains(search, true))
+                (search.isBlank() || item.optString("name").contains(search, true) || item.optString("district").contains(search, true) || item.optString("area").contains(search, true))
             }
+            val visibleMarkers = filtered.filter { it.has("x") && it.has("y") }
             val trackableCount = locations.count { categoryByKey[it.optString("kind")]?.optBoolean("pinnable", false) == true }
             val foundTrackable = locations.count { it.optString("id") in found && categoryByKey[it.optString("kind")]?.optBoolean("pinnable", false) == true }
 
-            MaterialTheme(colorScheme = darkColorScheme(primary = pink, secondary = cyan, background = navy, surface = panel)) {
-                Column(Modifier.fillMaxSize().background(navy).padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    Text("LEONIDA EXPLORER", color = pink, style = MaterialTheme.typography.headlineSmall)
-                    Text("YOUR LEONIDA FIELD GUIDE", color = cyan, style = MaterialTheme.typography.labelMedium)
-                    Spacer(Modifier.height(8.dp))
-                    Card(colors = CardDefaults.cardColors(containerColor = panel), modifier = Modifier.fillMaxWidth().height(190.dp), shape = RoundedCornerShape(18.dp)) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            if (mapBitmap != null) {
-                                Image(bitmap = mapBitmap!!.asImageBitmap(), contentDescription = "Offline Leonida overview map", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                            } else {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("LEONIDA MAP", color = pink, style = MaterialTheme.typography.titleLarge)
-                                    Text("Download the offline map to get started", color = Color.White)
-                                }
+            MaterialTheme(colorScheme = darkColorScheme(primary = pink, secondary = cyan, background = navy, surface = Color(0xFF191F3B))) {
+                Box(Modifier.fillMaxSize().background(navy)) {
+                    Canvas(
+                        modifier = Modifier.fillMaxSize().pointerInput(mapBitmap, filtered, zoom, pan) {
+                            detectTransformGestures { centroid, panChange, zoomChange, _ ->
+                                val nextZoom = (zoom * zoomChange).coerceIn(1f, 8f)
+                                val ratio = nextZoom / zoom
+                                pan = (pan + centroid - Offset(size.width / 2f, size.height / 2f)) * ratio -
+                                    (centroid - Offset(size.width / 2f, size.height / 2f)) + panChange
+                                zoom = nextZoom
                             }
                         }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Button(onClick = {
-                        if (!downloading) {
-                            downloading = true
-                            message = "Preparing offline map…"
-                            thread {
-                                try {
-                                    val assembled = downloadAndAssembleBaseMap { done ->
-                                        runOnUiThread { message = "Downloading map tiles: $done / 16" }
+                    ) {
+                        val bitmap = mapBitmap
+                        if (bitmap != null) {
+                            val fit = min(size.width / bitmap.width.toFloat(), size.height / bitmap.height.toFloat())
+                            val baseW = bitmap.width * fit
+                            val baseH = bitmap.height * fit
+                            val left = (size.width - baseW) / 2f
+                            val top = (size.height - baseH) / 2f
+                            drawContext.canvas.nativeCanvas.apply {
+                                save()
+                                translate(left + pan.x, top + pan.y)
+                                scale(fit * zoom, fit * zoom)
+                                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true }
+                                drawBitmap(bitmap, null, Rect(0, 0, 1024, 1024), paint)
+                                val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.rgb(255, 85, 184); style = Paint.Style.FILL }
+                                val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 2.5f }
+                                val selectedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.rgb(67, 221, 229); style = Paint.Style.FILL }
+                                visibleMarkers.forEach { item ->
+                                    val x = item.optDouble("x", -1.0).toFloat()
+                                    val y = item.optDouble("y", -1.0).toFloat()
+                                    if (x in 0f..1024f && y in 0f..1024f) {
+                                        val id = item.optString("id")
+                                        val p = if (id in found) selectedPaint else markerPaint
+                                        drawCircle(x, y, 5.5f, p)
+                                        drawCircle(x, y, 5.5f, outline)
                                     }
-                                    download("$BASE/data/locations.json", File(filesDir, "locations.json"))
-                                    download("$BASE/data/categories.json", File(filesDir, "categories.json"))
-                                    runOnUiThread {
-                                        mapBitmap = assembled
-                                        locations = loadLocations()
-                                        categories = loadCategories()
-                                        message = "Offline data ready • ${locations.size} locations"
-                                        downloading = false
+                                }
+                                restore()
+                            }
+                        } else {
+                            drawContext.canvas.nativeCanvas.drawColor(android.graphics.Color.rgb(16, 21, 43))
+                        }
+                    }
+
+                    Row(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("LEONIDA EXPLORER", color = pink, style = MaterialTheme.typography.titleLarge)
+                            Text("${visibleMarkers.size} MAP MARKERS • ${foundTrackable}/${trackableCount} FOUND", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        }
+                        Surface(shape = CircleShape, color = panel) {
+                            TextButton(onClick = { zoom = 1f; pan = Offset.Zero }) { Text("RESET", color = cyan) }
+                        }
+                    }
+
+                    Column(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FloatingActionButton(onClick = { zoom = (zoom * 1.5f).coerceAtMost(8f) }, containerColor = panel, contentColor = Color.White) { Text("+") }
+                        FloatingActionButton(onClick = { zoom = (zoom / 1.5f).coerceAtLeast(1f) }, containerColor = panel, contentColor = Color.White) { Text("−") }
+                        FloatingActionButton(onClick = { showSheet = true }, containerColor = pink, contentColor = navy) { Text("☷") }
+                    }
+
+                    if (mapBitmap == null) {
+                        Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("OFFLINE MAP NOT DOWNLOADED", color = Color.White)
+                            Button(onClick = {
+                                if (!downloading) {
+                                    downloading = true
+                                    message = "Downloading map tiles…"
+                                    thread {
+                                        try {
+                                            val assembled = downloadAndAssembleBaseMap { done -> runOnUiThread { message = "Downloading tiles $done / 16" } }
+                                            download("$BASE/data/locations.json", File(filesDir, "locations.json"))
+                                            download("$BASE/data/categories.json", File(filesDir, "categories.json"))
+                                            runOnUiThread { mapBitmap = assembled; locations = loadLocations(); categories = loadCategories(); message = "Offline map ready"; downloading = false }
+                                        } catch (e: Exception) { runOnUiThread { message = "Download failed: ${e.message}"; downloading = false } }
                                     }
-                                } catch (e: Exception) {
-                                    runOnUiThread { message = "Download failed: ${e.message ?: "connection error"}"; downloading = false }
+                                }
+                            }, enabled = !downloading) { Text(if (downloading) "DOWNLOADING…" else "DOWNLOAD OFFLINE MAP") }
+                            Text(message, color = Color.LightGray)
+                        }
+                    }
+
+                    if (showSheet) {
+                        ModalBottomSheet(onDismissRequest = { showSheet = false }, containerColor = Color(0xFF191F3B), contentColor = Color.White) {
+                            Text("MAP LAYERS & COLLECTIBLES", color = pink, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp))
+                            Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("Collectibles", "Activities", "Crime", "Places", "All").forEach { group ->
+                                    FilterChip(selected = selectedGroup == group, onClick = { selectedGroup = group; selectedKind = "all" }, label = { Text(group) })
                                 }
                             }
-                        }
-                    }, enabled = !downloading, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = pink), shape = RoundedCornerShape(14.dp)) {
-                        Text(if (downloading) "DOWNLOADING…" else if (mapBitmap == null) "DOWNLOAD OFFLINE MAP" else "UPDATE OFFLINE MAP", color = navy)
-                    }
-                    Text(message, color = Color.LightGray, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(vertical = 4.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("COLLECTION TRACKER", color = cyan, style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.weight(1f))
-                        Text("$foundTrackable / $trackableCount", color = Color.White)
-                    }
-                    LinearProgressIndicator(progress = { if (trackableCount == 0) 0f else foundTrackable.toFloat() / trackableCount }, modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp), color = pink, trackColor = panel)
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        groupNames.forEach { group ->
-                            FilterChip(selected = selectedGroup == group, onClick = {
-                                selectedGroup = group
-                                selectedKind = "all"
-                            }, label = { Text(group) })
-                        }
-                    }
-                    OutlinedTextField(value = search, onValueChange = { search = it }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), singleLine = true, placeholder = { Text("Search name, district or area…") }, leadingIcon = { Text("⌕", color = cyan) })
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(selected = selectedKind == "all", onClick = { selectedKind = "all" }, label = { Text("All (${groupLocations.size})") })
-                        categoryKeys.forEach { key ->
-                            val cat = categoryByKey[key]
-                            val count = groupLocations.count { it.optString("kind") == key }
-                            FilterChip(selected = selectedKind == key, onClick = { selectedKind = if (selectedKind == key) "all" else key }, label = {
-                                Text("${cat?.optString("icon") ?: "📍"} ${cat?.optString("name") ?: key} ($count)")
-                            })
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 5.dp, bottom = 3.dp)) {
-                        Text("${filtered.size} locations", color = Color.White, style = MaterialTheme.typography.labelLarge)
-                        Spacer(Modifier.weight(1f))
-                        Text("Tap checkbox to save progress", color = Color.Gray, style = MaterialTheme.typography.labelSmall)
-                    }
-                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                        filtered.take(250).forEach { item ->
-                            val id = item.optString("id")
-                            val kind = item.optString("kind")
-                            val cat = categoryByKey[kind]
-                            val name = item.optString("name", id)
-                            val district = item.optString("district").ifBlank { item.optString("area") }
-                            val canTrack = cat?.optBoolean("pinnable", false) == true
-                            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (canTrack) {
-                                    Checkbox(checked = found.contains(id), onCheckedChange = { checked ->
-                                        found = if (checked) found + id else found - id
-                                        saveFound(found)
-                                    })
-                                } else {
-                                    Spacer(Modifier.width(48.dp))
+                            OutlinedTextField(value = search, onValueChange = { search = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true, placeholder = { Text("Search locations…") })
+                            Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(selected = selectedKind == "all", onClick = { selectedKind = "all" }, label = { Text("All (${groupLocations.size})") })
+                                categoryKeys.forEach { key ->
+                                    val cat = categoryByKey[key]
+                                    FilterChip(selected = selectedKind == key, onClick = { selectedKind = if (selectedKind == key) "all" else key }, label = { Text("${cat?.optString("icon") ?: "📍"} ${cat?.optString("name") ?: key}") })
                                 }
-                                Column(Modifier.weight(1f).padding(vertical = 5.dp)) {
-                                    Text("${cat?.optString("icon") ?: "📍"}  $name", color = Color.White, style = MaterialTheme.typography.bodyMedium)
-                                    if (district.isNotBlank()) Text(district, color = Color.Gray, style = MaterialTheme.typography.labelSmall)
-                                }
-                                if (found.contains(id) && canTrack) Text("FOUND", color = cyan, style = MaterialTheme.typography.labelSmall)
                             }
-                            HorizontalDivider(color = panel)
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("${filtered.size} locations", color = cyan)
+                                Spacer(Modifier.weight(1f))
+                                Text("Tap an item to locate it", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
+                            }
+                            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp).padding(horizontal = 12.dp)) {
+                                items(filtered.take(500)) { item ->
+                                    val id = item.optString("id")
+                                    val kind = item.optString("kind")
+                                    val cat = categoryByKey[kind]
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(checked = found.contains(id), onCheckedChange = { checked -> found = if (checked) found + id else found - id; saveFound(found) })
+                                        TextButton(onClick = { selectedLocation = item; showSheet = false; zoom = 3f }) {
+                                            Column(Modifier.fillMaxWidth()) {
+                                                Text("${cat?.optString("icon") ?: "📍"} ${item.optString("name", id)}", color = Color.White)
+                                                Text(item.optString("district", item.optString("area")), color = Color.Gray, style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
+                                    HorizontalDivider(color = Color(0xFF343B59))
+                                }
+                            }
+                            Spacer(Modifier.height(24.dp))
                         }
-                        if (filtered.size > 250) Text("Showing first 250 results. Narrow the search to find a specific location.", color = Color.Gray, modifier = Modifier.padding(12.dp))
                     }
-                    Text("Open GTA 6 Map contributors • CC BY 4.0", color = Color.Gray, style = MaterialTheme.typography.labelSmall)
+                    selectedLocation?.let { item ->
+                        Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp), color = panel, shape = MaterialTheme.shapes.large) {
+                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(item.optString("name"), color = pink)
+                                    Text(item.optString("district", item.optString("area")), color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
+                                }
+                                TextButton(onClick = { val id = item.optString("id"); found = found + id; saveFound(found); selectedLocation = null }) { Text("MARK FOUND", color = cyan) }
+                                TextButton(onClick = { selectedLocation = null }) { Text("×", color = Color.White) }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
     private fun downloadAndAssembleBaseMap(onProgress: (Int) -> Unit): Bitmap {
-        val tileDir = File(filesDir, "tiles_z0").apply { mkdirs() }
-        val assembled = Bitmap.createBitmap(1024, 1024, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(assembled)
-        val destination = Rect()
+        val dir = File(filesDir, "tiles_z0").apply { mkdirs() }
+        val bitmap = Bitmap.createBitmap(1024, 1024, Bitmap.Config.ARGB_8888)
+        val canvas = AndroidCanvas(bitmap)
+        val dst = Rect()
         var downloaded = 0
         var decoded = 0
         for (y in 0..3) for (x in 0..3) {
-            val file = File(tileDir, "${x}_${y}.webp")
+            val file = File(dir, "${x}_${y}.webp")
             downloaded++
             try {
                 download("$BASE/tiles/night/0/0,$y,$x.webp", file)
                 val tile = BitmapFactory.decodeFile(file.absolutePath)
                 if (tile != null) {
-                    destination.set(x * 256, y * 256, (x + 1) * 256, (y + 1) * 256)
-                    canvas.drawBitmap(tile, null, destination, null)
+                    dst.set(x * 256, y * 256, (x + 1) * 256, (y + 1) * 256)
+                    canvas.drawBitmap(tile, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
                     decoded++
                     tile.recycle()
                 }
-            } catch (e: Exception) {
-                if (e.message?.contains("HTTP 404") != true) throw e
-            }
+            } catch (e: Exception) { if (e.message?.contains("HTTP 404") != true) throw e }
             onProgress(downloaded)
         }
-        if (decoded == 0) {
-            assembled.recycle()
-            throw IllegalStateException("No valid map tiles were returned")
-        }
-        File(filesDir, "leonida_base.png").outputStream().use { assembled.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        return assembled
+        if (decoded == 0) { bitmap.recycle(); throw IllegalStateException("No valid map tiles returned") }
+        File(filesDir, "leonida_base.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return bitmap
     }
 
     private fun download(url: String, target: File): File {
@@ -219,28 +256,15 @@ class MainActivity : ComponentActivity() {
         return target
     }
 
-    private fun loadMap() = runCatching {
-        val file = File(filesDir, "leonida_base.png")
-        if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
-    }.getOrNull()
-
+    private fun loadMap() = runCatching { File(filesDir, "leonida_base.png").takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.absolutePath) } }.getOrNull()
     private fun loadLocations(): List<JSONObject> = runCatching {
-        val file = File(filesDir, "locations.json")
-        if (!file.exists()) emptyList() else {
-            val array = JSONArray(file.readText())
-            (0 until array.length()).map { array.getJSONObject(it) }
-        }
-    }.getOrDefault(emptyList())
-
-    private fun loadCategories(): List<JSONObject> = runCatching {
-        val root = JSONObject(File(filesDir, "categories.json").readText())
-        val array = root.getJSONArray("kinds")
+        val array = JSONArray(File(filesDir, "locations.json").readText())
         (0 until array.length()).map { array.getJSONObject(it) }
     }.getOrDefault(emptyList())
-
+    private fun loadCategories(): List<JSONObject> = runCatching {
+        val array = JSONObject(File(filesDir, "categories.json").readText()).getJSONArray("kinds")
+        (0 until array.length()).map { array.getJSONObject(it) }
+    }.getOrDefault(emptyList())
     private fun loadFound(): Set<String> = getSharedPreferences("progress", MODE_PRIVATE).getStringSet("found", emptySet())?.toSet() ?: emptySet()
-
-    private fun saveFound(found: Set<String>) {
-        getSharedPreferences("progress", MODE_PRIVATE).edit().putStringSet("found", found).apply()
-    }
+    private fun saveFound(found: Set<String>) { getSharedPreferences("progress", MODE_PRIVATE).edit().putStringSet("found", found).apply() }
 }
